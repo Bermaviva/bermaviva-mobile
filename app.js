@@ -3,11 +3,12 @@
    Rien n'est saisi dans la base du club depuis le téléphone : le bilan est envoyé par mail au responsable,
    qui l'importe dans BERMAVIVA (une case par journée + battue + ligne → pas de doublon). */
 'use strict';
-const APP_VERSION='1.0.0';
+const APP_VERSION='1.2.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const frDate=iso=>{try{return new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});}catch(_e){return iso;}};
 const frShort=iso=>{const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?`${m[3]}/${m[2]}/${m[1]}`:iso;};
+const isExpired=d=>!!(d&&d.day&&String(d.day.date)<todayIso()); // la journée n'est plus accessible le lendemain
 const todayIso=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;};
 function toast(msg,ms=2600){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,ms);}
 
@@ -43,62 +44,78 @@ window.addEventListener('hashchange',route);
 
 async function route(){
   const h=location.hash.replace(/^#/,'');const p=new URLSearchParams(h);
-  if(p.get('j')&&p.get('k')){await receive(p.get('j'),p.get('k'));return;}
+  if(p.get('j')&&p.get('k')){await receive(p.get('j'),p.get('k'),p.get('r'));return;}
   const m=h.match(/^\/jour\/([^/]+)(?:\/(\w+))?/);
-  if(m){const rec=await DB.get(decodeURIComponent(m[1]));if(rec){state.rec=rec;state.tab=m[2]||state.tab||'lines';renderDay();return;}}
+  if(m){const rec=await DB.get(decodeURIComponent(m[1]));if(rec&&isExpired(rec.data)){await DB.del(rec.j);expiredView(rec.data);return;}if(rec){state.rec=rec;state.tab=m[2]||state.tab||'lines';renderDay();return;}}
   renderHome();}
 
-async function receive(j,k){
+async function receive(j,k,r){
   $('#view').innerHTML='<div class="loading">Ouverture de la journée…</div>';
   let old=await DB.get(j);
-  try{const data=await fetchDay(j,k);await DB.put({j,k,data,savedAt:Date.now()});toast('Journée reçue ✓');}
-  catch(e){if(!old){$('#view').innerHTML=`<div class="card empty"><div class="big">⚠️</div><h2>Impossible d'ouvrir la journée</h2><p class="muted">${e.message==='introuvable'?'Cette journée n\'est plus disponible.':(e.message==='format'||e.name==='OperationError'?'Le lien est incomplet ou abîmé. Rouvrez-le depuis le mail.':'Pas de réseau : réessayez quand vous aurez du réseau.')}</p><button class="btn pri" onclick="location.hash=''">Mes journées</button></div>`;return;}
-    toast('Pas de réseau : dernière version enregistrée');}
+  try{const data=await fetchDay(j,k);if(isExpired(data)){if(old)await DB.del(j);expiredView(data);return;}await DB.put({j,k,r:r||old?.r||null,data,savedAt:Date.now()});toast('Journée reçue ✓');}
+  catch(e){if(!old){$('#view').innerHTML=`<div class="card empty"><div class="big">⚠️</div><h2>Impossible d'ouvrir la journée</h2><p class="muted">${e.message==='introuvable'?'Cette journée n\'est plus disponible.':(e.message==='format'||e.name==='OperationError'?'Le lien est incomplet ou abîmé. Rouvrez-le depuis le SMS reçu.':'Pas de réseau : réessayez quand vous aurez du réseau.')}</p><button class="btn pri" onclick="location.hash=''">Mes journées</button></div>`;return;}
+    if(r&&!old.r){old.r=r;await DB.put(old);}toast('Pas de réseau : dernière version enregistrée');}
   history.replaceState(null,'',location.pathname+'#/jour/'+encodeURIComponent(j));route();}
 
+function expiredView(data){setHeader('BERMAVIVA','Journées de chasse',false,false);history.replaceState(null,'',location.pathname);
+  $('#view').innerHTML=`<div class="card empty"><div class="big">📅</div><h2>Journée terminée</h2><p class="muted">Le lien de la journée du ${esc(data?.day?.date?frDate(data.day.date):'')} n’est plus valable. Utilisez le lien reçu pour la prochaine journée.</p><button class="btn pri" onclick="location.hash=''">Mes journées</button></div>`;}
+async function purgeExpired(){const all=await DB.all();for(const r of all){if(isExpired(r.data)){await DB.del(r.j);try{localStorage.removeItem('bmv.draft.'+r.j);}catch(_e){}}}}
 async function refreshCurrent(manual){const rec=state.rec;if(!rec)return;
   try{const data=await fetchDay(rec.j,rec.k);const changed=data.publishedAt!==rec.data.publishedAt;rec.data=data;rec.savedAt=Date.now();await DB.put(rec);if(changed||manual){renderDay();toast(changed?'Journée mise à jour ✓':'Déjà à jour');}}
   catch(_e){if(manual)toast('Pas de réseau : version enregistrée affichée');}}
 
 /* ---------- accueil ---------- */
 async function renderHome(){
-  state.rec=null;setHeader('BERMAVIVA','Journées de chasse',false,false);
+  state.rec=null;setHeader('BERMAVIVA','Journées de chasse',false,false);await purgeExpired();
   const all=(await DB.all()).sort((a,b)=>String(b.data?.day?.date).localeCompare(String(a.data?.day?.date)));
   const t=todayIso();
-  if(!all.length){$('#view').innerHTML=`<div class="card empty"><div class="big">🦌</div><h2>Aucune journée pour le moment</h2><p class="muted">Ouvrez le lien reçu par mail le matin de la chasse : la journée s'ajoutera ici et restera consultable même sans réseau.</p></div>${installHint()}<p class="pub">Version ${APP_VERSION}</p>`;return;}
-  $('#view').innerHTML=all.map(r=>{const d=r.data,c=d.counts||{};return `<button class="day-card ${d.day.date===t?'today':''}" data-j="${esc(r.j)}">${d.day.date===t?'<span class="badge-today">Aujourd\'hui</span>':''}<div class="d">${esc(frDate(d.day.date))}</div><div class="l">${esc(d.day.label||'Journée de chasse')}${(d.beats||[]).length?` · ${(d.beats||[]).length} battue${d.beats.length>1?'s':''}`:''}</div>
+  if(!all.length){$('#view').innerHTML=`<div class="card empty"><div class="big">🦌</div><h2>Aucune journée pour le moment</h2><p class="muted">Ouvrez le lien reçu par SMS pour la journée de chasse : elle s'ajoutera ici et restera consultable même sans réseau, jusqu'au soir de la journée.</p></div>${installHint()}<p class="pub">Version ${APP_VERSION}</p>`;return;}
+  $('#view').innerHTML=`<p class="muted" style="text-align:center;margin:0 0 10px">Chaque journée disparaît automatiquement le lendemain.</p>`+all.map(r=>{const d=r.data,c=d.counts||{};return `<button class="day-card ${d.day.date===t?'today':''}" data-j="${esc(r.j)}">${d.day.date===t?'<span class="badge-today">Aujourd\'hui</span>':''}<div class="d">${esc(frDate(d.day.date))}</div><div class="l">${esc(d.day.label||'Journée de chasse')}${(d.beats||[]).length?` · ${(d.beats||[]).length} battue${d.beats.length>1?'s':''}`:''}</div>
     <div class="chips"><span class="chip"><b>${c.postes||0}</b>postés</span><span class="chip tr"><b>${c.traqueurs||0}</b>traqueurs</span><span class="chip pr"><b>${c.presents||0}</b>présents</span><span class="chip"><b>${c.actionnaires||0}</b>actionnaires</span></div></button>`;}).join('')+installHint()+`<p class="pub">Version ${APP_VERSION}</p>`;
   document.querySelectorAll('[data-j]').forEach(b=>b.onclick=()=>{location.hash='#/jour/'+encodeURIComponent(b.dataset.j);});}
 function installHint(){const standalone=window.navigator.standalone||matchMedia('(display-mode: standalone)').matches;if(standalone)return '';
-  return `<div class="card"><h2>📲 Astuce</h2><p class="muted">Dans Safari, touchez <b>Partager</b> puis <b>« Sur l'écran d'accueil »</b> pour retrouver BERMAVIVA comme une application. Les journées s'ouvrent toujours depuis le lien du mail.</p></div>`;}
+  return `<div class="card"><h2>📲 Astuce</h2><p class="muted">Dans Safari, touchez <b>Partager</b> puis <b>« Sur l'écran d'accueil »</b> pour retrouver BERMAVIVA comme une application. Les journées s'ouvrent toujours depuis le lien reçu par SMS.</p></div>`;}
 
 /* ---------- journée ---------- */
 function renderDay(){
   const d=state.rec.data,c=d.counts||{};
   setHeader(frShort(d.day.date)+(d.day.label?' — '+d.day.label:''),'Diffusé le '+new Date(d.publishedAt).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),true,true);
-  const tabs=[['lines','Lignes'],...(d.beats||[]).map(b=>['b'+b.number,`Battue ${b.number}`]),['bilan','📝 Mon bilan']];
+  const me=meRec();
+  const tabs=[['lines','Lignes'],...(d.beats||[]).map(b=>['b'+b.number,`Battue ${b.number}`]),...(d.general?.img?[['gen','Plan général']]:[]),...(me?.bilan?[['bilan','📝 Mon bilan']]:[])];
   if(!tabs.some(t=>t[0]===state.tab))state.tab='lines';
-  $('#view').innerHTML=`<div class="counters"><div class="cnt p"><b>${c.postes||0}</b><span>Postés</span>${c.chefs?`<small>dont ${c.chefs} chefs</small>`:''}</div><div class="cnt t"><b>${c.traqueurs||0}</b><span>Traqueurs</span></div><div class="cnt a"><b>${c.presents||0}</b><span>Présents</span><small>${c.actionnaires||0} actionnaires</small></div></div>
+  $('#view').innerHTML=`${me?`<div class="hello">Bonjour <b>${esc(me.first||me.name)}</b>${me.line?` — vous êtes à la <b>Ligne ${esc(me.line)}</b>`:(me.role?` — ${esc(me.role)}`:'')}</div>`:''}<div class="counters"><div class="cnt p"><b>${c.postes||0}</b><span>Postés</span>${c.chefs?`<small>dont ${c.chefs} chefs</small>`:''}</div><div class="cnt t"><b>${c.traqueurs||0}</b><span>Traqueurs</span></div><div class="cnt a"><b>${c.presents||0}</b><span>Présents</span><small>${c.actionnaires||0} actionnaires</small></div></div>
     <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${state.tab===k?'on':''}" data-tab="${k}">${esc(l)}</button>`).join('')}</div><div id="pane"></div>`;
   document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;history.replaceState(null,'','#/jour/'+encodeURIComponent(state.rec.j)+'/'+state.tab);renderDay();});
-  if(state.tab==='lines')paneLines();else if(state.tab==='bilan')paneBilan();else paneBeat((d.beats||[]).find(b=>'b'+b.number===state.tab));
+  if(state.tab==='lines')paneLines();else if(state.tab==='bilan')paneBilan();else if(state.tab==='gen')paneGeneral();else paneBeat((d.beats||[]).find(b=>'b'+b.number===state.tab));
   if(!renderDay._auto){renderDay._auto=true;setTimeout(()=>{refreshCurrent(false);renderDay._auto=false;},400);}
 }
-const myName=()=>LS.get('me',null);
-function lineBlock(l,me){const txt=['#ffffff','#f9a825','#fdd835'].includes(String(l.hex).toLowerCase())?'#222':'#fff';
-  return `<div class="line"><div class="line-h" style="background:${esc(l.hex)};color:${txt}"><span>Ligne ${esc(l.n)} — ${esc(l.color||'')}</span><small>${(l.posts||[]).length} poste${(l.posts||[]).length>1?'s':''}${l.lengthM?` · ${l.lengthM>=1000?(l.lengthM/1000).toFixed(2).replace('.',',')+' km':Math.round(l.lengthM)+' m'}`:''}</small></div>
-  <ol>${(l.posts||[]).map(p=>`<li class="${p.leader?'lead':''} ${me&&p.name===me.name?'me':''}"><b>${esc(p.name||'—')}</b></li>`).join('')||'<li class="muted">Aucun chasseur attribué</li>'}</ol></div>`;}
-function paneLines(){const d=state.rec.data,me=myName();
-  $('#pane').innerHTML=`${(d.lines||[]).map(l=>lineBlock(l,me)).join('')||'<div class="card muted">Les lignes ne sont pas encore attribuées.</div>'}
-   <div class="card"><h2>Traqueurs (${(d.traqueurs||[]).length})</h2>${d.chefTraque?`<p style="margin:0 0 6px">★ Chef de traque : <b>${esc(d.chefTraque)}</b></p>`:''}<ol class="trq">${(d.traqueurs||[]).map(n=>`<li>${esc(n)}</li>`).join('')}</ol></div>
+// destinataire du lien (lien personnel « &r=… ») : sa ligne s'affiche ouverte, le bilan seulement s'il est autorisé
+const meRec=()=>{const rec=state.rec;if(!rec?.r)return null;return (rec.data.recipients||[]).find(x=>x.r===rec.r)||null;};
+const myName=()=>{const m=meRec();return m?{name:m.name,role:m.roleKey||''}:null;};
+function lineOpen(l){const m=meRec();if(!m)return true;return m.line!=null&&Number(m.line)===Number(l.n);}
+function lineBlock(l,me){const txt=['#ffffff','#f9a825','#fdd835'].includes(String(l.hex).toLowerCase())?'#222':'#fff';const mine=meRec()&&Number(meRec().line)===Number(l.n);
+  return `<details class="line ${mine?'mine':''}" ${lineOpen(l)?'open':''}><summary class="line-h" style="background:${esc(l.hex)};color:${txt}"><span>${mine?'★ ':''}Ligne ${esc(l.n)} — ${esc(l.color||'')}${mine?' (votre ligne)':''}</span><small>${(l.posts||[]).length} poste${(l.posts||[]).length>1?'s':''}${l.lengthM?` · ${l.lengthM>=1000?(l.lengthM/1000).toFixed(2).replace('.',',')+' km':Math.round(l.lengthM)+' m'}`:''}</small></summary>
+  <ol>${(l.posts||[]).map(p=>`<li class="${p.leader?'lead':''} ${me&&p.name===me.name?'me':''}"><b>${esc(p.name||'—')}</b></li>`).join('')||'<li class="muted">Aucun chasseur attribué</li>'}</ol></details>`;}
+function sortedLines(list){const m=meRec();return (list||[]).slice().sort((a,b)=>(m&&Number(b.n)===Number(m.line))-(m&&Number(a.n)===Number(m.line))||a.n-b.n);}
+function paneLines(){const d=state.rec.data,me=myName(),mr=meRec();const trqOpen=!mr||mr.traq||mr.line==null;
+  $('#pane').innerHTML=`${mr&&mr.line!=null?'':''}${sortedLines(d.lines).map(l=>lineBlock(l,me)).join('')||'<div class="card muted">Les lignes ne sont pas encore attribuées.</div>'}
+   ${mr?'<p class="muted hint">Touchez une ligne pour l’ouvrir ou la refermer.</p>':''}
+   <details class="card trqcard" ${trqOpen?'open':''}><summary><h2>Traqueurs (${(d.traqueurs||[]).length})</h2></summary>${d.chefTraque?`<p style="margin:0 0 6px">★ Chef de traque : <b>${esc(d.chefTraque)}</b></p>`:''}<ol class="trq">${(d.traqueurs||[]).map(n=>`<li class="${me&&n===me.name?'me':''}">${esc(n)}</li>`).join('')}</ol></details>
    ${d.message?`<div class="card"><h2>Message</h2><p style="margin:0;white-space:pre-wrap">${esc(d.message)}</p></div>`:''}`;}
+
+/* ---------- plan général (point de ralliement) ---------- */
+function paneGeneral(){const g=state.rec.data.general||{};
+  $('#pane').innerHTML=`<div class="card" style="padding:10px 12px"><h2 style="margin:0">Plan général des forêts</h2><div class="muted">${g.rally?`📍 ${esc(g.rally)}`:'Battues de la journée'}${(g.plans||[]).length?' · '+g.plans.map(esc).join(' · '):''}</div></div>
+   <div class="mapbox" id="mapbox"><div class="stage" id="stage"><img id="planimg" alt="Plan général" src="${g.img}"><div class="acc" id="acc"></div><div class="me" id="me"></div></div>
+   <div class="mapctl"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Plan entier">⤢</button><button id="gps" title="Me localiser">📍</button></div></div><div class="gpsinfo" id="gpsinfo">Pincez pour zoomer, glissez pour vous déplacer. 📍 pour vous situer.</div>`;
+  setupMap(g);}
 
 /* ---------- plan de battue : zoom/déplacement au doigt + position GPS ---------- */
 function paneBeat(b){if(!b){paneLines();return;}const me=myName();
   $('#pane').innerHTML=`<div class="card" style="padding:10px 12px"><h2 style="margin:0">${esc(b.label||'Battue '+b.number)}</h2>${b.times?`<div class="muted">${esc(b.times)}</div>`:''}</div>
    ${b.img?`<div class="mapbox" id="mapbox"><div class="stage" id="stage"><img id="planimg" alt="Plan de la battue" src="${b.img}"><div class="acc" id="acc"></div><div class="me" id="me"></div></div>
      <div class="mapctl"><button id="zin">+</button><button id="zout">−</button><button id="zfit" title="Plan entier">⤢</button><button id="gps" title="Me localiser">📍</button></div></div><div class="gpsinfo" id="gpsinfo">Pincez pour zoomer, glissez pour vous déplacer. 📍 pour vous situer.</div>`:'<div class="card muted">Plan non disponible pour cette battue.</div>'}
-   ${(b.lines||[]).map(l=>lineBlock(l,me)).join('')}
+   ${sortedLines(b.lines).map(l=>lineBlock(l,me)).join('')}
    ${(b.offPosts||[]).length?`<div class="card"><h2>Postes hors ligne</h2>${b.offPosts.map(o=>`<div class="kv"><span><b>${esc(o.ini||'')}</b></span><span>${esc(o.name||'')}</span></div>`).join('')}</div>`:''}
    ${(b.reposts||[]).length?`<div class="card"><h2>Repostes</h2>${b.reposts.map(r=>`<div class="kv"><span>Ligne ${esc(r.line)}</span><span>postes ${esc(r.from)} à ${esc(r.to)}</span></div>`).join('')}</div>`:''}
    ${b.traqueOrder?`<div class="card"><h2>Ordre des traques</h2><p style="margin:0">${esc(b.traqueOrder)}</p></div>`:''}`;
@@ -138,19 +155,19 @@ function setupMap(b){
 /* ---------- bilan de ligne ---------- */
 function draftKey(){return 'draft.'+state.rec.j;}
 function paneBilan(){
-  const d=state.rec.data;const recips=d.recipients||[];let me=myName();
-  if(me&&!recips.some(r=>r.name===me.name)&&recips.length)me=null;
+  const d=state.rec.data;const mr=meRec();if(!mr||!mr.bilan){paneLines();return;}const recips=[mr];let me={name:mr.name,role:mr.roleKey||''};
   const dr=LS.get(draftKey(),{});
   const beats=d.beats||[];const beatNo=dr.beat??(beats[0]?.number??1);const beat=beats.find(b=>b.number===Number(beatNo));
   const linesOf=beat?.lines?.length?beat.lines:(d.lines||[]);
   let mine=dr.line;if(mine===undefined&&me){const l=linesOf.find(l=>(l.posts||[]).some(p=>p.leader&&p.name===me.name))||linesOf.find(l=>(l.posts||[]).some(p=>p.name===me.name));mine=l?l.n:(me.role==='traque'?'T':undefined);}
+  if(dr.line===undefined&&mr.line!=null)mine=mr.line;else if(dr.line===undefined&&mr.traq)mine='T';
   if(mine===undefined)mine=linesOf[0]?.n??'T';
   const line=String(mine)==='T'?null:linesOf.find(l=>String(l.n)===String(mine));
   const shooters=String(mine)==='T'?(d.traqueurs||[]):(line?.posts||[]).map(p=>p.name).filter(Boolean);
   const sp=d.species||['Sanglier','Chevreuil','Cerf'];const seen=dr.seen||{};
   const shots=dr.shots||[];const harv=dr.harvests||[];
   const sentInfo=(LS.get('sent',{})[state.rec.j+'|'+beatNo+'|'+mine]);
-  $('#pane').innerHTML=`<div class="card"><h2>Qui remplit ?</h2><select id="bMe"><option value="">— choisissez votre nom —</option>${recips.map(r=>`<option ${me&&me.name===r.name?'selected':''} value="${esc(r.name)}">${esc(r.name)}${r.role?' · '+esc(r.role):''}</option>`).join('')}</select></div>
+  $('#pane').innerHTML=`<div class="card"><h2>Bilan rempli par</h2><select id="bMe"><option value="${esc(mr.name)}" selected>${esc(mr.name)}${mr.role?' · '+esc(mr.role):''}</option></select></div>
    <div class="card"><h2>Battue et ligne</h2><div class="grid2"><div><label class="f">Battue</label><select id="bBeat">${beats.map(b=>`<option value="${b.number}" ${Number(beatNo)===b.number?'selected':''}>Battue ${b.number}</option>`).join('')||'<option value="1">Battue 1</option>'}</select></div>
      <div><label class="f">Ligne</label><select id="bLine">${linesOf.map(l=>`<option value="${l.n}" ${String(mine)===String(l.n)?'selected':''}>Ligne ${l.n} — ${esc(l.color||'')}</option>`).join('')}<option value="T" ${String(mine)==='T'?'selected':''}>Traque (traqueurs)</option></select></div></div>
      ${beat?`<p class="muted" style="margin:8px 0 0">${esc(beat.label||'')}</p>`:''}</div>
@@ -160,15 +177,15 @@ function paneBilan(){
    <div class="card"><h2>Animaux prélevés</h2><p class="muted" style="margin:0 0 6px">Déclaration pour le bilan : le prélèvement officiel (bracelet) reste saisi au rendez-vous.</p><div id="harv">${harv.map((h,i)=>harvRow(h,i,shooters,sp)).join('')}</div><button class="btn sec small" id="addHarv">+ Ajouter un animal prélevé</button></div>
    <div class="card"><h2>Remarques</h2><textarea id="bNotes" placeholder="Observations, incidents, animaux blessés…">${esc(dr.notes||'')}</textarea></div>
    ${sentInfo?`<div class="sent">✓ Bilan envoyé le ${esc(new Date(sentInfo).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}. Vous pouvez le corriger et le renvoyer : la nouvelle version remplacera l'ancienne.</div>`:''}
-   ${d.bilanEmail?'':'<div class="warn">Adresse de réception non renseignée par le responsable : vous choisirez le destinataire dans le mail.</div>'}
-   <button class="btn pri" id="send">✉️ Envoyer mon bilan par mail</button><button class="btn sec small" id="clear">Effacer ce bilan</button>`;
+
+   ${d.bilanPhone?'<button class="btn pri" id="sendSms">💬 Envoyer mon bilan par SMS</button>':''}<button class="btn ${d.bilanPhone?'sec':'pri'}" id="send">✉️ Envoyer mon bilan par mail</button><button class="btn sec small" id="clear">Effacer ce bilan</button>`;
   const save=()=>{const o=collect();LS.set(draftKey(),o);return o;};
   const collect=()=>{const o={beat:Number($('#bBeat').value)||1,line:$('#bLine').value==='T'?'T':Number($('#bLine').value),seen:{},shots:[],harvests:[],bullets:$('#bBullets').value===''?null:Math.max(0,Number($('#bBullets').value)||0),notes:$('#bNotes').value.trim()};
     document.querySelectorAll('[data-seen]').forEach(i=>o.seen[i.dataset.seen]=Math.max(0,Number(i.value)||0));
     document.querySelectorAll('#shots .rowbox').forEach(r=>{const a=r.querySelector('.sa').value,b=r.querySelector('.sb').value,c=r.querySelector('.so').value;if(a||b||c)o.shots.push({author:a,bullets:b===''?'':Math.max(0,Number(b)||0),obs:c});});
     document.querySelectorAll('#harv .rowbox').forEach(r=>{const s=r.querySelector('.hs').value,x=r.querySelector('.hx').value,t=r.querySelector('.ht').value,n=r.querySelector('.hn').value;if(s)o.harvests.push({species:s,sex:x,shooter:t,note:n});});
     return o;};
-  $('#bMe').onchange=e=>{const r=recips.find(x=>x.name===e.target.value);LS.set('me',r?{name:r.name,role:r.roleKey||''}:null);const o=save();delete o.line;LS.set(draftKey(),o);paneBilan();};
+
   $('#bBeat').onchange=()=>{save();paneBilan();};$('#bLine').onchange=()=>{save();paneBilan();};
   $('#pane').oninput=()=>save();
   document.querySelectorAll('[data-m],[data-p]').forEach(bt=>bt.onclick=()=>{const k=bt.dataset.m||bt.dataset.p;const i=document.querySelector(`[data-seen="${CSS.escape(k)}"]`);i.value=Math.max(0,(Number(i.value)||0)+(bt.dataset.p?1:-1));save();});
@@ -177,7 +194,7 @@ function paneBilan(){
   document.querySelectorAll('[data-delshot]').forEach(b=>b.onclick=()=>{b.closest('.rowbox').remove();save();});
   document.querySelectorAll('[data-delharv]').forEach(b=>b.onclick=()=>{b.closest('.rowbox').remove();save();});
   $('#clear').onclick=()=>{if(confirm('Effacer ce bilan ?')){LS.set(draftKey(),{});paneBilan();}};
-  $('#send').onclick=()=>{const who=$('#bMe').value;if(!who){toast('Choisissez d\'abord votre nom');$('#bMe').focus();return;}
+  const sendBilan=via=>{const who=$('#bMe').value;if(!who){toast('Choisissez d\'abord votre nom');$('#bMe').focus();return;}
     const o=save();const bullets=o.bullets!=null?o.bullets:o.shots.reduce((a,t)=>a+(Number(t.bullets)||0),0);
     const lineObj=o.line==='T'?null:linesOf.find(l=>String(l.n)===String(o.line));
     const bil={t:'bmv-bilan',v:1,uid:Math.random().toString(36).slice(2)+Date.now().toString(36),j:state.rec.j,dayId:d.day.id,date:d.day.date,beat:o.beat,line:o.line,lineColor:lineObj?.color||'',author:who,at:new Date().toISOString(),seen:o.seen,shots:o.shots,bullets,harvests:o.harvests,notes:o.notes};
@@ -189,9 +206,11 @@ function paneBilan(){
       `Balles tirées : ${bullets}`,...o.shots.map((t,i)=>`  Tir ${i+1} : ${t.author||'?'} — ${t.bullets||0} balle(s)${t.obs?' — '+t.obs:''}`),
       'Animaux prélevés : '+(o.harvests.length?'':'aucun'),...o.harvests.map(h=>`  - ${h.species}${h.sex?' '+h.sex:''}${h.shooter?' — tireur : '+h.shooter:''}${h.note?' — '+h.note:''}`),
       o.notes?`Remarques : ${o.notes}`:'','','(Ne pas modifier le code ci-dessous : il permet l\'import automatique dans BERMAVIVA.)',`BMV-BILAN:${code}:FIN`];
-    const url=`mailto:${encodeURIComponent(d.bilanEmail||'')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(lines.join('\n'))}`;
+    const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+    const url=via==='sms'?`sms:${d.bilanPhone}${ios?'&':'?'}body=${encodeURIComponent(subj+'\n'+lines.join('\n'))}`:`mailto:${encodeURIComponent(d.bilanEmail||'')}?subject=${encodeURIComponent(subj)}&body=${encodeURIComponent(lines.join('\n'))}`;
     const sent=LS.get('sent',{});sent[state.rec.j+'|'+o.beat+'|'+o.line]=Date.now();LS.set('sent',sent);
     location.href=url;setTimeout(()=>paneBilan(),800);};
+  $('#send').onclick=()=>sendBilan('mail');if($('#sendSms'))$('#sendSms').onclick=()=>sendBilan('sms');
 }
 function shooterOpts(list,val){const l=[...new Set([...(list||[]),...(val&&!(list||[]).includes(val)?[val]:[])])];return `<option value="">— tireur —</option>${l.map(n=>`<option ${n===val?'selected':''}>${esc(n)}</option>`).join('')}`;}
 function shotRow(t,i,shooters,sp){return `<div class="rowbox"><button class="x" data-delshot="${i}">✕</button><label class="f" style="margin-top:0">Tir ${i+1} — auteur</label><select class="sa">${shooterOpts(shooters,t.author)}</select>
