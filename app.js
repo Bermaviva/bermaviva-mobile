@@ -3,7 +3,7 @@
    Rien n'est saisi dans la base du club depuis le téléphone : le bilan est envoyé par mail au responsable,
    qui l'importe dans BERMAVIVA (une case par journée + battue + ligne → pas de doublon). */
 'use strict';
-const APP_VERSION='1.2.0';
+const APP_VERSION='1.3.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const frDate=iso=>{try{return new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});}catch(_e){return iso;}};
@@ -81,12 +81,13 @@ function renderDay(){
   const d=state.rec.data,c=d.counts||{};
   setHeader(frShort(d.day.date)+(d.day.label?' — '+d.day.label:''),'Diffusé le '+new Date(d.publishedAt).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),true,true);
   const me=meRec();
-  const tabs=[['lines','Lignes'],...(d.beats||[]).map(b=>['b'+b.number,`Battue ${b.number}`]),...(d.general?.img?[['gen','Plan général']]:[]),...(me?.bilan?[['bilan','📝 Mon bilan']]:[])];
+  const tabs=[['lines','Lignes'],...(d.beats||[]).map(b=>['b'+b.number,`Battue ${b.number}`]),...(d.general?.img?[['gen','Plan général']]:[]),...(me?.bilan?[['bilan','📝 Mon bilan']]:[]),...(me?.synth&&d.synthesis?[['synth','📊 Synthèse']]:[])];
+  if(me?.synth&&d.synthesis&&!state._synthShown){state._synthShown=true;state.tab='synth';}
   if(!tabs.some(t=>t[0]===state.tab))state.tab='lines';
   $('#view').innerHTML=`${me?`<div class="hello">Bonjour <b>${esc(me.first||me.name)}</b>${me.line?` — vous êtes à la <b>Ligne ${esc(me.line)}</b>`:(me.role?` — ${esc(me.role)}`:'')}</div>`:''}<div class="counters"><div class="cnt p"><b>${c.postes||0}</b><span>Postés</span>${c.chefs?`<small>dont ${c.chefs} chefs</small>`:''}</div><div class="cnt t"><b>${c.traqueurs||0}</b><span>Traqueurs</span></div><div class="cnt a"><b>${c.presents||0}</b><span>Présents</span><small>${c.actionnaires||0} actionnaires</small></div></div>
     <div class="tabs">${tabs.map(([k,l])=>`<button class="tab ${state.tab===k?'on':''}" data-tab="${k}">${esc(l)}</button>`).join('')}</div><div id="pane"></div>`;
   document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;history.replaceState(null,'','#/jour/'+encodeURIComponent(state.rec.j)+'/'+state.tab);renderDay();});
-  if(state.tab==='lines')paneLines();else if(state.tab==='bilan')paneBilan();else if(state.tab==='gen')paneGeneral();else paneBeat((d.beats||[]).find(b=>'b'+b.number===state.tab));
+  if(state.tab==='synth')paneSynth();else if(state.tab==='lines')paneLines();else if(state.tab==='bilan')paneBilan();else if(state.tab==='gen')paneGeneral();else paneBeat((d.beats||[]).find(b=>'b'+b.number===state.tab));
   if(!renderDay._auto){renderDay._auto=true;setTimeout(()=>{refreshCurrent(false);renderDay._auto=false;},400);}
 }
 // destinataire du lien (lien personnel « &r=… ») : sa ligne s'affiche ouverte, le bilan seulement s'il est autorisé
@@ -102,6 +103,23 @@ function paneLines(){const d=state.rec.data,me=myName(),mr=meRec();const trqOpen
    ${mr?'<p class="muted hint">Touchez une ligne pour l’ouvrir ou la refermer.</p>':''}
    <details class="card trqcard" ${trqOpen?'open':''}><summary><h2>Traqueurs (${(d.traqueurs||[]).length})</h2></summary>${d.chefTraque?`<p style="margin:0 0 6px">★ Chef de traque : <b>${esc(d.chefTraque)}</b></p>`:''}<ol class="trq">${(d.traqueurs||[]).map(n=>`<li class="${me&&n===me.name?'me':''}">${esc(n)}</li>`).join('')}</ol></details>
    ${d.message?`<div class="card"><h2>Message</h2><p style="margin:0;white-space:pre-wrap">${esc(d.message)}</p></div>`:''}`;}
+
+/* ---------- synthèse du soir (honneurs au gibier) ---------- */
+function paneSynth(){const sy=state.rec.data.synthesis;if(!sy){paneLines();return;}const SP=sy.species||[];
+  const sp=(o,zero='aucun')=>SP.filter(k=>Number(o?.[k])>0).map(k=>`<span class="sy-n"><b>${o[k]}</b> ${esc(k.toLowerCase())}${o[k]>1&&!/s$/i.test(k)?'s':''}</span>`).join('')||`<span class="muted">${zero}</span>`;
+  const kg=v=>v?` <small>(${String(Math.round(v*10)/10).replace('.',',')} kg)</small>`:'';
+  $('#pane').innerHTML=`<p class="muted" style="text-align:center;margin:0 0 8px">Synthèse du ${new Date(sy.generatedAt).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})} — à lire lors des honneurs</p>
+   ${sy.beats.map(b=>`<div class="card syc"><h2>Battue ${b.number}${b.label?' — '+esc(b.label):''}</h2>
+     <div class="sy-row"><div class="sy-lbl">👁 Animaux vus</div><div class="sy-val">${sp(b.seen)}</div></div>
+     <div class="sy-row"><div class="sy-lbl">🎯 Balles tirées</div><div class="sy-val"><span class="sy-n"><b>${b.bullets}</b></span></div></div>
+     <div class="sy-row"><div class="sy-lbl">🦌 Animaux prélevés</div><div class="sy-val">${sp(b.harv)}${kg(b.kg)}</div></div>
+     ${b.list.length?`<details class="sy-det"><summary>Détail des prélèvements (${b.list.length})</summary><ol>${b.list.map(h=>`<li>${esc(h.species)}${h.sex?' '+esc(h.sex.toLowerCase()):''}${h.weight?` — ${String(h.weight).replace('.',',')} kg`:''}${h.shooter?` — <b>${esc(h.shooter)}</b>`:''}${h.line?` <small>(ligne ${h.line===-1?'traque':h.line})</small>`:''}</li>`).join('')}</ol></details>`:''}
+     <details class="sy-det"><summary>Détail par ligne</summary>${b.lines.map(l=>`<div class="kv"><span>Ligne ${l.n} ${esc(l.color||'')}</span><span>${SP.map(k=>l.seen[k]?`${l.seen[k]} ${k.slice(0,4).toLowerCase()}.`:'').filter(Boolean).join(' ')||'—'} · ${l.bullets} b.</span></div>`).join('')}<div class="kv"><span>Traque</span><span>${SP.map(k=>b.traque.seen[k]?`${b.traque.seen[k]} ${k.slice(0,4).toLowerCase()}.`:'').filter(Boolean).join(' ')||'—'} · ${b.traque.bullets} b.</span></div></details></div>`).join('')}
+   <div class="card syc sy-gen"><h2>Général de la journée</h2>
+     <div class="sy-row"><div class="sy-lbl">👁 Animaux vus</div><div class="sy-val">${sp(sy.total.seen)}</div></div>
+     <div class="sy-row"><div class="sy-lbl">🎯 Balles tirées</div><div class="sy-val"><span class="sy-n"><b>${sy.total.bullets}</b></span></div></div>
+     <div class="sy-row"><div class="sy-lbl">🦌 Animaux prélevés</div><div class="sy-val"><span class="sy-n"><b>${sy.total.count}</b> au total</span>${sp(sy.total.harv)}${kg(sy.total.kg)}</div></div>
+     ${sy.approche?.count?`<p class="muted" style="margin:6px 0 0">À l’approche ce jour : ${SP.filter(k=>sy.approche.harv[k]).map(k=>sy.approche.harv[k]+' '+k.toLowerCase()).join(', ')}</p>`:''}</div>`;}
 
 /* ---------- plan général (point de ralliement) ---------- */
 function paneGeneral(){const g=state.rec.data.general||{};
