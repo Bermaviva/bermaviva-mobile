@@ -67,3 +67,12 @@ details.trqcard>summary h2::before{content:"▸ ";}details.trqcard[open]>summary
 details.trqcard:not([open]) h2{margin:0}
 .trq li.me{background:#fff7cc;border-radius:6px}
 .hint{text-align:center;margin:-2px 0 10px}
+.syc h2{font-size:19px}
+.sy-row{display:grid;grid-template-columns:120px 1fr;gap:8px;align-items:baseline;padding:8px 0;border-bottom:1px dashed #eee6d6}
+.sy-row:last-of-type{border:0}
+.sy-lbl{font-weight:800;color:var(--mut);font-size:14px}
+.sy-val{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:19px}
+.sy-n b{font-size:24px;color:var(--g)}
+.sy-gen{border:2px solid var(--g);background:#f3f8f4}
+.sy-det{margin-top:8px}.sy-det summary{font-weight:700;color:var(--g);cursor:pointer;padding:4px 0}
+.sy-det ol{margin:4px 0;padding-left:22px}.sy-det li{padding:3px 0}
