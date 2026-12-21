@@ -3,7 +3,7 @@
    Rien n'est saisi dans la base du club depuis le téléphone : le bilan est envoyé par mail au responsable,
    qui l'importe dans BERMAVIVA (une case par journée + battue + ligne → pas de doublon). */
 'use strict';
-const APP_VERSION='1.3.0';
+const APP_VERSION='1.4.0';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const frDate=iso=>{try{return new Date(iso+'T12:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});}catch(_e){return iso;}};
@@ -44,15 +44,17 @@ window.addEventListener('hashchange',route);
 
 async function route(){
   const h=location.hash.replace(/^#/,'');const p=new URLSearchParams(h);
-  if(p.get('j')&&p.get('k')){await receive(p.get('j'),p.get('k'),p.get('r'));return;}
+  if(p.get('j')&&p.get('k')){await receive(p.get('j'),p.get('k'),p.get('r'),p.get('p'));return;}
   const m=h.match(/^\/jour\/([^/]+)(?:\/(\w+))?/);
   if(m){const rec=await DB.get(decodeURIComponent(m[1]));if(rec&&isExpired(rec.data)){await DB.del(rec.j);expiredView(rec.data);return;}if(rec){state.rec=rec;state.tab=m[2]||state.tab||'lines';renderDay();return;}}
   renderHome();}
 
-async function receive(j,k,r){
+async function receive(j,k,r,pg){
+  // la page du lien reçu par SMS est gardée dans le téléphone : le même lien s'ouvre ensuite dans le bois, sans réseau
+  if(pg&&/^[\w-]+$/.test(pg)&&'caches' in window){caches.open('bmv-liens').then(c=>c.add('j/'+pg+'.html')).catch(()=>{});}
   $('#view').innerHTML='<div class="loading">Ouverture de la journée…</div>';
   let old=await DB.get(j);
-  try{const data=await fetchDay(j,k);if(isExpired(data)){if(old)await DB.del(j);expiredView(data);return;}await DB.put({j,k,r:r||old?.r||null,data,savedAt:Date.now()});toast('Journée reçue ✓');}
+  try{const data=await fetchDay(j,k);if(isExpired(data)){if(old)await DB.del(j);expiredView(data);return;}await DB.put({j,k,r:r||old?.r||null,data,savedAt:Date.now()});toast('Journée reçue ✓ — enregistrée dans le téléphone, lisible sans réseau');}
   catch(e){if(!old){$('#view').innerHTML=`<div class="card empty"><div class="big">⚠️</div><h2>Impossible d'ouvrir la journée</h2><p class="muted">${e.message==='introuvable'?'Cette journée n\'est plus disponible.':(e.message==='format'||e.name==='OperationError'?'Le lien est incomplet ou abîmé. Rouvrez-le depuis le SMS reçu.':'Pas de réseau : réessayez quand vous aurez du réseau.')}</p><button class="btn pri" onclick="location.hash=''">Mes journées</button></div>`;return;}
     if(r&&!old.r){old.r=r;await DB.put(old);}toast('Pas de réseau : dernière version enregistrée');}
   history.replaceState(null,'',location.pathname+'#/jour/'+encodeURIComponent(j));route();}
