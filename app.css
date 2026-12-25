@@ -76,3 +76,25 @@ details.trqcard:not([open]) h2{margin:0}
 .sy-gen{border:2px solid var(--g);background:#f3f8f4}
 .sy-det{margin-top:8px}.sy-det summary{font-weight:700;color:var(--g);cursor:pointer;padding:4px 0}
 .sy-det ol{margin:4px 0;padding-left:22px}.sy-det li{padding:3px 0}
+/* Vue Directeur */
+.dir-card{border:2px solid var(--g);background:#f3f8f4}
+.dsec{font-size:16px;color:var(--g);margin:14px 2px 8px}
+.dtiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:0 0 12px}
+.dt{background:#fff;border:1px solid var(--line);border-radius:12px;padding:6px 4px;text-align:center}
+.dt b{display:block;font-size:22px;color:var(--g);line-height:1.1}.dt span{display:block;font-size:11px;font-weight:800;text-transform:uppercase;color:var(--mut)}.dt small{display:block;font-size:12px;color:#444}
+.dt.big{background:var(--g)}.dt.big b,.dt.big span,.dt.big small{color:#fff}
+.dt.red b,.red{color:#a33a2e}
+.dplan{padding:6px 0;border-bottom:1px dashed #eee6d6}.dplan:last-child{border:0}
+.dph{display:flex;justify-content:space-between;gap:8px;font-size:14px}.dps{font-size:12px;color:var(--mut)}
+.dbar{height:8px;background:#e8e3d6;border-radius:4px;overflow:hidden;margin:4px 0}.dbar i{display:block;height:100%;background:#2f6b45}
+.dday summary{list-style:none;cursor:pointer}.dday summary::-webkit-details-marker{display:none}
+.dday .d{font-size:18px;font-weight:800;color:var(--g);text-transform:capitalize}.dday .l{color:var(--mut);font-size:14px;margin:2px 0 8px}
+.dday h3{font-size:15px;color:var(--g);margin:12px 0 4px}
+.chip.ml{background:#fff6d6;color:#7a5b00}
+.dlist{list-style:none;margin:0;padding:0}.dlist li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 2px;border-bottom:1px solid #eee6d6}
+.dlist li>span:first-child,.dlist summary>span{display:flex;flex-direction:column;min-width:0}.dlist small{color:var(--mut);font-size:12.5px}.dlist i{font-size:12px;color:#8a4e05}
+.dlist em{color:#a33a2e;font-style:normal}
+.dm{text-align:right;white-space:nowrap;display:flex;flex-direction:column;align-items:flex-end;font-size:14px}.dm a{text-decoration:none;font-size:20px}
+.dlist.ppl li{display:block}.dlist.ppl summary{display:flex;justify-content:space-between;align-items:center;list-style:none;cursor:pointer}.dlist.ppl summary::-webkit-details-marker{display:none}
+.dlist.ppl details[open]{background:#fbf9f4;border-radius:10px;padding:4px 6px}
+#pq{margin:0 0 8px}
